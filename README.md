@@ -1,69 +1,93 @@
-# Mousekeeper
+<p align="center">
+  <img src="docs/hero.svg" width="100%" alt="Mousekeeper. A pointer with mouse ears adds a dentist visit to a calendar, asks before saving, then saves it.">
+</p>
 
-*It keeps the mouse, so you don't have to.*
+<h3 align="center">Tell your Mac what to do. It does the clicking.</h3>
 
-A small Mac menu-bar app. Type or say what you want done, and an AI model does it by looking at your screen and using the mouse and keyboard.
+<p align="center">
+  Mousekeeper is a small menu-bar app. Type or say a request, and an AI model<br>
+  looks at your screen, moves the mouse and types until it is done.
+</p>
 
-## What you need
+<p align="center">
+  <a href="#get-it-running">Get it running</a> &nbsp;|&nbsp;
+  <a href="#pick-a-model">Pick a model</a> &nbsp;|&nbsp;
+  <a href="#use-it">Use it</a> &nbsp;|&nbsp;
+  <a href="#before-you-use-it-for-real-work">Read this first</a>
+</p>
 
-- A Mac with Apple silicon, on macOS 14 or later
-- Apple's command line tools: `xcode-select --install`
-- At least one model:
+## It asks before it does anything big
 
-| Model | What it needs | Cost | In our tests |
-|---|---|---|---|
-| Claude Sonnet 5.6 | An Anthropic API key from [platform.claude.com](https://platform.claude.com) | Billed to your key, about $0.07 for a short task | Fastest: about 1.5 seconds a step. Passed all 3 tasks |
-| Muse Glimmer 1.5 | [Ollama](https://ollama.com), then `ollama pull muse-glimmer-1.5` (19 GB; tested on a 48 GB Mac) | Free, runs on your Mac | Slow: 16 to 32 seconds a step. Passed all 3 tasks |
-| Qwen3-VL 8B | Ollama, then `ollama pull qwen3-vl:8b` (6 GB) | Free, runs on your Mac | About 3 seconds a step. Passed 1 of 3 tasks |
+In Safe mode, Mousekeeper stops before steps such as sending, saving or deleting, and shows you what it is about to do.
 
-The Sonnet figures come from an earlier build that reached the same model another way. Yours may differ a little.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/approval-dark.png">
+  <img src="docs/approval-light.png" width="100%" alt="The bar shows “Needs your OK”: Send the reply to Dana, with Allow and Don’t Allow buttons.">
+</picture>
 
-## Install
+Move the mouse yourself and it pauses. Press Option+Esc and it stops.
 
-In Terminal, from this folder:
+## Get it running
+
+You need a Mac with Apple silicon on macOS 14 or later, and Apple's command line tools (`xcode-select --install`).
+
+**1. Build it.**
 
 ```sh
+git clone https://github.com/Skobyn/mousekeeper.git
+cd mousekeeper
 ./make-signing-cert.sh   # once per Mac
 ./build.sh
 open ~/Applications/Mousekeeper.app
 ```
 
-The first command makes a signing certificate in your own keychain, so macOS keeps the app's permissions when you rebuild. Do not share or copy that certificate; each person makes their own.
+The certificate is made in your own keychain, so macOS keeps the app's permissions when you rebuild. Each person makes their own; do not share it.
 
-## Turn on permissions
+**2. Let it see and click.** In System Settings > Privacy & Security, add Mousekeeper under both **Accessibility** and **Screen Recording**. Click **+**, press **Cmd+Shift+G**, and enter `~/Applications/Mousekeeper.app`. Then quit the app (right-click its menu-bar icon) and reopen it.
 
-1. Open System Settings > Privacy & Security > **Accessibility**.
-2. Add Mousekeeper and switch it on. The app is in the Applications folder inside your **home folder**: click **+**, press **Cmd+Shift+G**, and enter `~/Applications/Mousekeeper.app`.
-3. Do the same under **Screen Recording** (it may be called "Screen & System Audio Recording").
-4. Quit Mousekeeper (right-click its menu-bar icon) and reopen it.
+**3. Ask for something.** The first Sonnet run asks for your API key and keeps it in your keychain. To run free on your Mac instead, choose Muse or Qwen in the bar.
 
-The first Sonnet run asks for your API key and stores it in your login keychain. macOS asks for the microphone and speech recognition the first time you use voice.
+## Pick a model
+
+| | Runs | You need | Cost | In our three test tasks |
+|---|---|---|---|---|
+| **Claude Sonnet 5.6** | Online | An API key from [platform.claude.com](https://platform.claude.com) | About $0.07 for a short task | Passed 3, about 1.5 seconds a step |
+| **Muse Glimmer 1.5** | On your Mac | [Ollama](https://ollama.com), then `ollama pull muse-glimmer-1.5` (19 GB; tested on a 48 GB Mac) | Free | Passed 3, 16 to 32 seconds a step |
+| **Qwen3-VL 8B** | On your Mac | Ollama, then `ollama pull qwen3-vl:8b` (6 GB) | Free | Passed 1, about 3 seconds a step |
+
+The tasks were run on a mock mail app. The Sonnet figures come from an earlier build that reached the same model another way, so yours may differ a little.
 
 ## Use it
 
-- **Show or hide the bar:** Option+Space, or click the mouse icon in the menu bar. Spotlight also opens it.
-- **Run something:** type a request and press Return.
-- **Stop:** Option+Esc. Moving the mouse pauses the run.
-- **Change the model, or set or forget the key:** use the menu in the bar.
-- **See spend:** click the amount in the bar. Amounts are estimates at list prices; your Anthropic account has the exact figures.
-- **Quit:** right-click the menu-bar icon.
+| To | Do this |
+|---|---|
+| Show or hide the bar | Option+Space, or click the mouse icon in the menu bar |
+| Run a request | Type it and press Return, or click the microphone |
+| Stop | Option+Esc |
+| Change the model or the API key | Use the menu in the bar |
+| See what you have spent | Click the amount in the bar. It is an estimate at list prices |
+| Quit | Right-click the menu-bar icon |
 
 ## Before you use it for real work
 
-- **Stay in Safe mode.** It asks before steps such as sending, saving or deleting. It can miss one, so watch it work. **Hands-Off never asks**, not even before sending or deleting.
-- **With Sonnet, screenshots of your screen go to Anthropic**, including any email or documents that are showing. Check that this is allowed for your work data. With Muse and Qwen they stay on your Mac.
-- **Do not leave it unattended** with anything you could not undo.
+- **Stay in Safe mode.** It can still miss a step it should ask about, so watch it work. **Hands-Off never asks**, not even before sending or deleting.
+- **With Sonnet, pictures of your screen go to Anthropic**, including any email or documents that are showing. Check that this is allowed for your work data. With Muse and Qwen they stay on your Mac.
+- **Do not leave it alone** with anything you could not undo.
 - **Set a spend limit** on your Anthropic account. The app does not have one of its own.
-- It is an experiment, tested mainly on a mock mail app.
+- It is an experiment, tested mainly on a mock app.
 
-## If something goes wrong
+<details>
+<summary><b>If something goes wrong</b></summary>
 
 - **It says permissions are missing although they are on:** remove Mousekeeper from the list with **−**, add it again, then quit and reopen it.
 - **"Cannot see the screen":** the Mac may be locked or asleep.
 - **The key was rejected:** choose **Set API Key…** in the model menu.
 - **Step timings** are in `~/Library/Logs/Mousekeeper.log`. The log holds no screen contents or typed text.
 
-## Changing the code
+</details>
+
+<details>
+<summary><b>Changing the code</b></summary>
 
 `./build.sh --test` runs the tests against a mock app without touching your screen, and calls no model. `./build.sh --test live muse` tests a real model the same way. `live sonnet` does too, takes the key from the `ANTHROPIC_API_KEY` environment variable, and is billed.
 
@@ -76,10 +100,13 @@ The first Sonnet run asks for your API key and stores it in your login keychain.
 | `Spend.swift` | Spend record |
 | `MousekeeperApp.swift`, `VoiceController.swift` | The bar, menu and voice |
 
-## Remove it
+</details>
+
+<details>
+<summary><b>Removing it</b></summary>
 
 Choose **Forget API Key** in the model menu and quit the app. Then delete `~/Applications/Mousekeeper.app`, `~/Library/Application Support/Mousekeeper` and `~/Library/Logs/Mousekeeper.log`, remove Mousekeeper from the two permission lists, and delete "Mousekeeper Local Signing" in Keychain Access.
 
----
+</details>
 
-An independent project, not made or endorsed by Anthropic or Ollama.
+<sub>An independent project, not made or endorsed by Anthropic or Ollama.</sub>

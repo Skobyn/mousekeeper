@@ -5,8 +5,7 @@
 <h3 align="center">Tell your Mac what to do. It does the clicking.</h3>
 
 <p align="center">
-  Mousekeeper is a small menu-bar app. Type or say a request, and an AI model<br>
-  looks at your screen, moves the mouse and types until it is done.
+  Type or say a request. An AI model looks at your screen, moves the mouse and types until it is done.
 </p>
 
 <p align="center">

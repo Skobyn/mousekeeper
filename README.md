@@ -108,4 +108,4 @@ Choose **Forget API Key** in the model menu and quit the app. Then delete `~/App
 
 </details>
 
-<sub>An independent project, not made or endorsed by Anthropic or Ollama.</sub>
+<sub>Free to use, change and share under the <a href="LICENSE">MIT License</a>. An independent project, not made or endorsed by Anthropic or Ollama.</sub>

@@ -218,6 +218,10 @@ final class BarModel: ObservableObject, TaskHost {
 
     var asksOnPhone: Bool { phone != nil }
 
+    /// Whether results and questions from agents' tasks also go to the phone. Off until the owner turns it on.
+    static let phoneUpdates = "phoneUpdates"
+    var sendsUpdates: Bool { asksOnPhone && UserDefaults.standard.bool(forKey: Self.phoneUpdates) }
+
     /// Reads the saved setup. False when there is one that cannot be used, so that agents are not let
     /// in without the questions the owner asked for.
     func loadPhone() -> Bool {
@@ -238,6 +242,7 @@ final class BarModel: ObservableObject, TaskHost {
 
     func forgetPhone() {
         phone?.closeAll("Phone approvals were turned off.")
+        UserDefaults.standard.set(false, forKey: Self.phoneUpdates)
         phone = nil
         phoneAsk = nil
         visitAsk = nil  // A waiting connection can still be answered in the bar.
@@ -299,14 +304,23 @@ final class BarModel: ObservableObject, TaskHost {
                 if let self { act(self) }
             }
         }
+        let task = tasks.indices.contains(view.task - 1) ? tasks[view.task - 1] : ""
         switch view.phase {
+        case .question(let question) where sendsUpdates && !agentTasks.isEmpty:
+            phoneAsk = (view.phase, phone.ask(PhoneApprovals.questionText(question, task: task), []) { [weak self] text in
+                appendLog("question answered on the phone")
+                self?.list?.reply(text)
+            })
+        case .done, .failed:
+            guard sendsUpdates, !agentTasks.isEmpty, let text = PhoneApprovals.endText(view.phase, tasks) else { return }
+            phoneAsk = (view.phase, "")  // Nothing to answer; this only keeps it from being sent twice.
+            Task { await phone.report(text) }
         case .plan(let list):
             phoneAsk = (view.phase, phone.ask(PhoneApprovals.planText(list), [
                 answer("Allow All", true) { $0.decide(.allowAll) },
                 answer("Start, but Ask Me", true) { $0.decide(.askAsNeeded) },
                 answer("Don’t Run", false) { $0.decide(.refuse) }]))
         case .approval(let what):
-            let task = tasks.indices.contains(view.task - 1) ? tasks[view.task - 1] : ""
             phoneAsk = (view.phase, phone.ask(PhoneApprovals.stepText(what, task: task), [
                 answer("Allow", true) { $0.approve(true) },
                 answer("Don’t Allow", false) { $0.approve(false) }]))
@@ -829,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let agentMenu = NSMenu()
     private var phoneItem: NSMenuItem!
     private var phoneApprovalItem: NSMenuItem!
+    private var phoneUpdatesItem: NSMenuItem!
     private var server: MCPServer?
     private var grokBot: GrokBotLink?
     private var updates: AnyCancellable?
@@ -938,6 +953,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(agents)
         phoneApprovalItem = NSMenuItem(title: "Approve From My Phone…", action: #selector(togglePhoneApprovals), keyEquivalent: "")
         menu.addItem(phoneApprovalItem)
+        phoneUpdatesItem = NSMenuItem(title: "Send Results and Questions to My Phone", action: #selector(togglePhoneUpdates), keyEquivalent: "")
+        menu.addItem(phoneUpdatesItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Mousekeeper", action: #selector(quitApp), keyEquivalent: "q"))
     }
@@ -968,6 +985,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             phoneItem.state = model.phoneCodes == nil ? .off : .on
             phoneItem.title = model.phoneCodes?.isLocked == true ? "Unlock Phone Codes" : model.phoneCodes == nil ? "Allow Plans by Phone Code…" : "Allow Plans by Phone Code"
             phoneApprovalItem.state = model.asksOnPhone ? .on : .off
+            phoneUpdatesItem.isHidden = !model.asksOnPhone
+            phoneUpdatesItem.state = model.sendsUpdates ? .on : .off
             phoneApprovalItem.title = model.asksOnPhone ? "Approve From My Phone" : "Approve From My Phone…"
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
@@ -1041,6 +1060,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.phoneSetup = .token
         showPanel()
     }
+
+    @objc private func togglePhoneUpdates() { UserDefaults.standard.set(!model.sendsUpdates, forKey: BarModel.phoneUpdates) }
 
     private func startServer() {
         guard let token = KeyStore.agentToken.read() ?? newToken() else {

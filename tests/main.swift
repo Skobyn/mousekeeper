@@ -183,7 +183,7 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     check(!isCommitKey("delete", typingIntoText: true, returnSends: false), "allows delete inside a text field")
     check(isCommitKey("return", typingIntoText: true, returnSends: true), "asks for return in a chat app")
     check(!isCommitKey("return", typingIntoText: true, returnSends: false), "allows return elsewhere")
-    check(["return", "shift+enter", "ctrl+m", "m+ctrl", " J + control", "cmd+r", "r+cmd", "cmd+v"].allSatisfy(isRunKey) && !["r", "m", "cmd+c", "tab"].contains(where: isRunKey), "knows the keys that run a command, in any order")
+    check(["return", "shift+enter", "ctrl+m", "m+ctrl", " J + control", "cmd+r", "r+cmd", "cmd+v", "shift+f5", "ctrl+r", "cmd+shift+b", "cmd+alt+c"].allSatisfy(isRunKey) && !["r", "m", "cmd+c", "ctrl+c", "shift+a", "tab"].contains(where: isRunKey), "knows the keys that run a command, in any order")
     check(isRunLabel("Run") && isRunLabel(nil) && !isRunLabel("Window"), "and the buttons")
     check(isCommitKey("cmd + s", typingIntoText: true, returnSends: false), "spaces in a shortcut do not hide it")
     check(["a\rb", "a\u{0F}", "a\u{1B}[A"].allSatisfy { (try? Action(json: ["do": "type", "text": $0])) == nil } && (try? Action(json: ["do": "type", "text": "a\r\nb\tc"])) != nil, "refuses to type control characters")
@@ -229,6 +229,14 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     let (free, _) = await agent([open, delete, #"{"done":"ok"}"#], safe: false)
     await free.run("delete it")
     check((await web.state()["deleted"] as? [Any])?.count == 1 && free.view.phase == .done("ok"), "Hands-Off: runs without asking")
+
+    let (dragged, _) = await agent([open, "{\"actions\":[{\"do\":\"drag\",\"x\":900,\"y\":1700,\(del.replacingOccurrences(of: "\"x\"", with: "\"x2\"").replacingOccurrences(of: "\"y\"", with: "\"y2\""))}]}", #"{"done":"ok"}"#], safe: true)
+    var drops: [String] = []
+    dragged.onChange = { [weak dragged] v in
+        if case .approval(let what) = v.phase { drops.append(what); Task { @MainActor in dragged?.reply(nil) } }
+    }
+    await dragged.run("x")
+    check(drops == ["Drag something onto “Delete”"], "Safe: a drag onto Delete asks too")
 
     let nothing = "{\"note\":\"again\",\"actions\":[{\"do\":\"click\",\(blank)}]}"
     let (stuck, stuckBrain) = await agent(Array(repeating: nothing, count: 12), safe: false)
@@ -344,6 +352,8 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     var updates: [[String: Any]] = []
     var fails = 0
     private var number = 100
+    /// The message that asked for a written reply.
+    private(set) var question = 0
     var base: String { "http://127.0.0.1:\(listener.port!.rawValue)" }
 
     func start() async {
@@ -384,6 +394,7 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
         if method == "sendMessage", fails > 0 { fails -= 1; return ["ok": false, "error_code": 500, "description": "stub"] }
         sent.append((method, fields))
         number += 1
+        if (fields["reply_markup"] as? [String: Any])?["force_reply"] != nil { question = number }
         return ["ok": true, "result": ["message_id": number]]
     }
 
@@ -477,6 +488,34 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     check(answers.isEmpty, "an expired question cannot be answered")
     phone.close(keep, "")
 
+    var written: [String] = []
+    before = asked()
+    _ = phone.ask(PhoneApprovals.questionText("Which one?", task: "x"), []) { written.append($0) }
+    await waitUntil { telegram.question > 0 }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    check(telegram.question > 0 && asked() > before, "a question asks for a written reply")
+    let number = telegram.question
+    func write(_ text: String, from: Int, to: Int?) {
+        telegram.add("message", ["text": text, "from": ["id": from], "chat": ["type": "private"], "reply_to_message": to.map { ["message_id": $0] } as Any? ?? [String: Any]()])
+    }
+    write("stranger", from: 7, to: number)
+    write("stray", from: me, to: nil)
+    write("other", from: me, to: number - 1)
+    try? await Task.sleep(nanoseconds: 400_000_000)
+    check(written.isEmpty, "a stranger's reply or a stray message is not an answer")
+    phone.blocker = { "Locked." }
+    write("too early", from: me, to: number)
+    await waitUntil { (telegram.last("sendMessage")?["text"] as? String)?.hasPrefix("Locked.") == true }
+    phone.blocker = { nil }
+    check(written.isEmpty, "a reply while the Mac is locked is not used, and says so")
+    write("The first", from: me, to: number)
+    write("The second", from: me, to: number)
+    await waitUntil { (telegram.last("sendMessage")?["text"] as? String)?.contains("Passed on") == true }
+    check(written == ["The first"], "the owner's reply answers it once")
+    await phone.report(PhoneApprovals.endText(.done("Sent"), ["Mail Dana"]) ?? "")
+    check(telegram.last("sendMessage")?["text"] as? String == "✅ Done: Mail Dana\n\nSent" && telegram.last("sendMessage")?["reply_markup"] == nil, "sends the result with nothing to press")
+    check(PhoneApprovals.endText(.stopped, ["x"]) == nil, "a stopped task sends nothing")
+
     var problems = 0
     phone.onProblem = { _ in problems += 1 }
     telegram.fails = 1
@@ -536,7 +575,7 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     let talk = await command(ping + quiet + "{\n" + #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n", lines: 3)
     let replies = talk.out.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     let listed = (replies.first { $0["id"] as? Int == 2 }?["result"] as? [String: Any])?["tools"] as? [Any]
-    check(replies.count == 3 && listed?.count == 6 && replies.contains { $0["error"] != nil } && asked > 0, "Grok Bot's command passes messages both ways")
+    check(replies.count == 3 && listed?.count == 7 && replies.contains { $0["error"] != nil } && asked > 0, "Grok Bot's command passes messages both ways")
     async let cut = command("", lines: 1)
     try? await Task.sleep(nanoseconds: 500_000_000)
     link.stop()
@@ -615,7 +654,10 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     let hello = await rpc("initialize", ["protocolVersion": "2025-06-18", "capabilities": [String: Any](), "clientInfo": ["name": "t", "version": "1"]])
     check((hello["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-06-18" && hello["id"] as? Int == 7, "initialize agrees on a version")
     let tools = ((await rpc("tools/list")["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-    check(tools == ["run_task", "run_plan", "approve_plan", "check_task", "answer_question", "stop_task"], "lists six tools")
+    let guide = ((await rpc("tools/call", ["name": "read_guide"])["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+    check(guide.contains("about every 2 minutes. Do you want quicker updates?") && guide.contains("about every 120 seconds"), "the guide gives a default time to check back, and has the agent offer quicker")
+    check(((hello["result"] as? [String: Any])?["instructions"] as? String)?.contains("read_guide") == true, "agents are pointed to the guide when they connect")
+    check(tools == ["read_guide", "run_task", "run_plan", "approve_plan", "check_task", "answer_question", "stop_task"], "lists seven tools")
 
     await web.load(html)
     host.replies = [open, delete, #"{"ask":"Which one?"}"#, #"{"done":"ok"}"#]
@@ -640,7 +682,7 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     await web.load(html)
     host.replies = [#"{"actions":[{"do":"wait","ms":5000}]}"#]
     let long = await call("run_task", ["task": "wait", "wait_seconds": 0.2]), longID = long.result["run_id"] as? String ?? ""
-    check(long.result["state"] as? String == "working", "a long task returns before it is finished")
+    check(long.result["state"] as? String == "working" && long.result["check_back_seconds"] as? Int == 120, "a long task returns before it is finished, and says when to check back")
     host.agent?.pause()
     let paused = await call("check_task", ["run_id": longID, "wait_seconds": 1])
     check(paused.result["state"] as? String == "paused", "a paused task says so")
@@ -691,7 +733,9 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     check(finished.result["state"] as? String == "needs_approval" && spared == 0, "an agent's answer cannot widen what the owner allowed")
     host.stopTask()
     for _ in 0..<50 where host.list?.view.phase.isActive == true { try? await Task.sleep(nanoseconds: 20_000_000) }
-    let padded = await call("run_plan", ["tasks": ["a" + String(repeating: "\n \n", count: 40) + "b" + String(repeating: " ", count: 300) + "c"], "wait_seconds": 0])
+    let began = Date(), huge = await call("run_plan", ["tasks": [String(repeating: " \n", count: 60_000) + "x", "y" + String(repeating: "\n ", count: 60_000) + "z"]])
+    check(huge.error && Date().timeIntervalSince(began) < 3, "a huge task is refused quickly")
+    let padded = await call("run_plan", ["tasks": ["a" + String(repeating: "\n \n\u{FE0F}", count: 40) + "b" + String(repeating: " ", count: 300) + "c"], "wait_seconds": 0])
     check(padded.result["plan"] as? [String] == ["a\n\nb c"], "long gaps cannot push part of a task out of sight")
     host.stopTask()
     for _ in 0..<50 where host.list?.view.phase.isActive == true { try? await Task.sleep(nanoseconds: 20_000_000) }

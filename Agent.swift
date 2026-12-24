@@ -43,8 +43,11 @@ func isCommitLabel(_ label: String?) -> Bool {
 func isRunKey(_ keys: String) -> Bool {
     guard let (code, flags) = try? parseKeys(keys) else { return false }
     func among(_ names: String...) -> Bool { names.contains { (try? parseKeys($0))?.0 == code } }
-    // Control with J, M or O is Return in a terminal. Command-R runs a script. Pasted lines can run too.
-    return among("return") || (flags.contains(.maskControl) && among("j", "m", "o", "v", "y")) || (flags.contains(.maskCommand) && among("r", "v"))
+    if among("return", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12") { return true }
+    // Too many shortcuts run, build or paste something to list them, so the harmless ones are listed.
+    if flags == .maskCommand { return !among("a", "c", "f", "n", "t", "z", "tab", "space") }
+    if flags == .maskControl { return !among("a", "c", "e", "l", "u") }
+    return !flags.isDisjoint(with: [.maskCommand, .maskControl])
 }
 
 /// Words on a control that runs or pastes something. Used only in terminal and script windows.
@@ -270,8 +273,10 @@ struct RunView: Equatable {
     }
 
     private func label(_ action: Action, _ shot: Shot) async -> String? {
-        guard case .click(let p, false, _) = action else { return nil }
-        return await computer.label(at: p, in: shot)
+        switch action {
+        case .click(let p, false, _), .drag(_, let p): return await computer.label(at: p, in: shot)  // For a drag, where it is dropped.
+        default: return nil
+        }
     }
 
     /// Why this action needs the owner's yes, or nil. The model flags commits itself; the checks on
@@ -299,6 +304,8 @@ struct RunView: Equatable {
         switch action {
         case .click:
             return isCommitLabel(name) ? "Click “\(name ?? "")”" : nil
+        case .drag:
+            return isCommitLabel(name) ? "Drag something onto “\(name ?? "")”" : nil
         case .key(let keys):
             return isCommitKey(keys, typingIntoText: computer.typingIntoText(), returnSends: computer.returnSends()) ? "Press \(keys)" : nil
         case .type(let text):
@@ -313,6 +320,7 @@ struct RunView: Equatable {
         case .key(let keys) where isRunKey(keys): return "Press \(keys), which can run what is in the terminal, script or code window, or on the clipboard"
         case .click where isRunLabel(name): return "Click “\(name ?? "something without a name")” in a terminal, script or code window"
         case .type(let text) where text.contains(where: \.isNewline): return "Run “\(text)”"
+        case .drag: return "Drag something in a terminal, script or code window"
         default: return nil
         }
     }

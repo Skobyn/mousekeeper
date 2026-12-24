@@ -79,12 +79,15 @@ Mousekeeper can take tasks from other AI agents, such as Grok Bot or Claude Code
 
 | Tool | What it does |
 |---|---|
+| `read_guide` | Tells the agent how to work with Mousekeeper, including when to check back |
 | `run_task` | Starts one task |
 | `run_plan` | Starts a list of tasks that you can allow all at once |
 | `approve_plan` | Allows a waiting plan with a code from your phone, if you turned that on |
 | `check_task` | Waits for progress or the result |
 | `answer_question` | Answers a question the task asked |
 | `stop_task` | Stops it |
+
+**Checking back.** Mousekeeper cannot message an agent first, so the agent has to check. The guide tells it to do that every 2 minutes, and to ask you once whether you want it quicker. Quicker checks use more of your allowance with that agent.
 
 <details>
 <summary><b>Approve many steps at once</b></summary>
@@ -113,7 +116,9 @@ The questions come straight from Mousekeeper, so an agent cannot change what you
 - The text of each question passes through Telegram, and bot chats are not end-to-end encrypted.
 - Do not sign in to Telegram on this Mac, in the app or a browser. An agent could then tap Allow itself.
 - The Mac must be unlocked. While a question is open, Mousekeeper keeps the screen on, so it stays unlocked for up to 30 minutes if nobody answers.
-- Questions a task asks, and Continue after you moved the mouse, still need the Mac or the agent.
+- Continue after you moved the mouse still needs the Mac.
+
+**Results and questions on your phone** are off unless you turn on **Send Results and Questions to My Phone** in the same menu, which appears once your phone is connected. Then you get a message when an agent's task finishes or fails, and can answer its questions by replying to them in Telegram. Results can quote what was on your screen, and that text passes through Telegram too. Do not reply with passwords or codes.
 
 </details>
 
@@ -132,12 +137,12 @@ Choose **AI Agents (MCP) > Allow Plans by Phone Code…** and scan the QR code w
 **Before you turn this on:**
 
 - Agents' tasks start in Safe mode even if the bar is set to Hands-Off. No tool can approve a single step or resume a paused run, and a plan can only be approved with a phone code. An agent that can control the mouse by itself could still click the bar's buttons, so do not let it. The same goes for running shell commands on this Mac: an agent that can do that runs as you, and these limits cannot fully hold it.
-- In Terminal, script and code editors, Safe mode asks before every Return, paste and Run button it recognizes, whatever the model says. It knows these apps by name, so it can miss an unusual one. Elsewhere it relies partly on the model to say which steps are big, so it can miss one.
+- In Terminal, script and code editors, Safe mode asks before every Return, drag, Run button it recognizes, and shortcut not known to be harmless, whatever the model says. It knows these apps by name, so it can miss an unusual one. Elsewhere it relies partly on the model to say which steps are big, so it can miss one.
 - If the agent answers a question during a plan you allowed, Mousekeeper goes back to asking you before big steps, because you have not seen that answer.
 - After Allow All, the list is an instruction to the model, not a hard limit. Misleading text on the screen could lead it astray with nobody asked, so keep plans specific and stay nearby.
 - The server listens only on this Mac, and needs the token. Treat the token like a password. **Replace Token** locks out every agent set up with it before. Grok Bot's command has no token, so to lock Grok Bot out, remove the connector there or turn off **Let Agents Give Tasks**.
 - Agents' tasks use the model selected in the bar, and its costs.
-- It is new. Phone approvals have been tested only against a stand-in for Telegram so far.
+- It is new. Results and questions on your phone have been tested only against a stand-in for Telegram so far.
 
 ## Before you use it for real work
 

@@ -65,6 +65,8 @@ struct TelegramBot {
     }
     private struct Question {
         let id: String, last: String, choices: [Choice], expires: Date
+        /// Set when the owner answers by writing back rather than with a button.
+        let onText: ((String) -> Void)?
         var message: Int?
     }
 
@@ -105,14 +107,14 @@ struct TelegramBot {
     // MARK: Asking
 
     /// Sends a question and gives its id, for `close`.
-    func ask(_ text: String, _ choices: [Choice], lifetime: Double = PhoneApprovals.lifetime) -> String {
+    func ask(_ text: String, _ choices: [Choice], lifetime: Double = PhoneApprovals.lifetime, onText: ((String) -> Void)? = nil) -> String {
         let id = Self.randomCode(), pieces = Self.pieces(text)
         guard pieces.count <= Self.mostPieces else {
             // Nobody should approve what they were not shown.
             Task { await tell("Mousekeeper is waiting for your answer, but the request is too long to show here. Answer at the Mac.") }
             return id
         }
-        open.append(Question(id: id, last: pieces.last ?? "", choices: choices, expires: Date().addingTimeInterval(lifetime)))
+        open.append(Question(id: id, last: pieces.last ?? "", choices: choices, expires: Date().addingTimeInterval(lifetime), onText: onText))
         Task { await send(id, pieces) }
         Task {
             try? await Task.sleep(nanoseconds: UInt64(lifetime * 1e9))
@@ -140,6 +142,15 @@ struct TelegramBot {
 
     func tell(_ text: String) async { _ = try? await bot.call("sendMessage", message(text)) }
 
+    /// Tells the owner something that needs no answer.
+    func report(_ text: String) async {
+        let pieces = Self.pieces(text)
+        for piece in pieces.prefix(Self.mostPieces) {
+            do { try await bot.call("sendMessage", message(piece)) } catch { return onProblem("Could not send the result to your phone.") }
+        }
+        if pieces.count > Self.mostPieces { await tell("The rest is too long to show here. See it at the Mac.") }
+    }
+
     private func message(_ text: String) -> [String: Any] {
         ["chat_id": owner, "text": text, "link_preview_options": ["is_disabled": true]]
     }
@@ -148,10 +159,11 @@ struct TelegramBot {
 
     private func send(_ id: String, _ pieces: [String]) async {
         for (n, piece) in pieces.enumerated() {
-            var fields = message(piece), pause = 1.0
+            var fields = message(piece), pause = 1.0, written = false
             // The buttons come only with the last piece, after all the others have arrived.
             if n == pieces.count - 1, let question = open.first(where: { $0.id == id }) {
-                fields["reply_markup"] = ["inline_keyboard": question.choices.enumerated().map { [["text": $1.title, "callback_data": "\(id):\($0)"]] }]
+                written = question.onText != nil
+                fields["reply_markup"] = written ? ["force_reply": true] : ["inline_keyboard": question.choices.enumerated().map { [["text": $1.title, "callback_data": "\(id):\($0)"]] }]
             }
             while true {
                 guard isOpen(id) else { return }
@@ -160,6 +172,7 @@ struct TelegramBot {
                     troubled = false
                     if n == pieces.count - 1, let number = sent?["message_id"] as? Int {
                         if let i = open.firstIndex(where: { $0.id == id }) { open[i].message = number }
+                        else if written { await tell("That question is no longer waiting.") }
                         else { await edit(number, piece + "\n\nNo longer waiting.") }  // Answered at the Mac meanwhile.
                     }
                     break
@@ -170,6 +183,8 @@ struct TelegramBot {
 
     private func settle(_ question: Question, _ outcome: String) {
         guard let number = question.message else { return }
+        // Telegram does not let a bot change a message that asked for a written reply.
+        if question.onText != nil { Task { await tell(outcome) }; return }
         Task { await edit(number, question.last + "\n\n" + outcome) }
     }
 
@@ -190,6 +205,7 @@ struct TelegramBot {
                 for update in try await bot.updates(after: offset) {
                     offset = max(offset, (update["update_id"] as? Int ?? 0) + 1)
                     if let tap = update["callback_query"] as? [String: Any] { answered(tap) }
+                    if let reply = update["message"] as? [String: Any] { wrote(reply) }
                 }
                 pause = 1
                 troubled = false
@@ -212,6 +228,20 @@ struct TelegramBot {
         choice.act()
         acknowledge(choice.title)
         settle(question, "\(choice.allows ? "✅" : "🚫") \(choice.title)")
+    }
+
+    /// Only a reply to the question itself counts, so an old or stray message is never taken as the answer.
+    private func wrote(_ reply: [String: Any]) {
+        guard ((reply["from"] as? [String: Any])?["id"] as? NSNumber)?.int64Value == owner,
+              (reply["chat"] as? [String: Any])?["type"] as? String == "private",
+              let number = (reply["reply_to_message"] as? [String: Any])?["message_id"] as? Int,
+              let i = open.firstIndex(where: { $0.message == number }), let act = open[i].onText, open[i].expires > Date() else { return }
+        let text = (reply["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { Task { await tell("Please reply to the question with text.") }; return }
+        if let why = blocker() { Task { await tell("\(why) Then reply to the question again.") }; return }
+        let question = open.remove(at: i)
+        act(text)
+        settle(question, "✅ Passed on.")
     }
 
     private func rest(after error: Error, _ pause: inout Double) async {
@@ -268,6 +298,17 @@ struct TelegramBot {
             + "\n\nAllow All also covers every send, save and delete in the list."
     }
     static func stepText(_ step: String, task: String) -> String { "Mousekeeper needs your OK for this step:\n\n\(step)\n\nIt is part of: \(task)" }
+    static func questionText(_ question: String, task: String) -> String {
+        "Mousekeeper has a question:\n\n\(question)\n\nIt is part of: \(task)\n\nReply to this message to answer. Do not send passwords or codes."
+    }
+    static func endText(_ phase: RunView.Phase, _ tasks: [String]) -> String? {
+        let what = tasks.count == 1 ? tasks[0] : "a plan with \(tasks.count) tasks"
+        switch phase {
+        case .done(let result): return "✅ Done: \(what)\n\n\(result)"
+        case .failed(let why): return "⚠️ Not finished: \(what)\n\n\(why)"
+        default: return nil
+        }
+    }
     static func visitText(_ task: String) -> String {
         "Grok Bot has connected and wants to give Mousekeeper tasks. The first one:\n\n\(task)\n\nIf you did not ask for this, choose Don’t Allow. Your answer covers this connection. Tasks still ask before sending, saving or deleting."
     }

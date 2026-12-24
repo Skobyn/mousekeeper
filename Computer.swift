@@ -77,7 +77,13 @@ enum Action {
         case "right_click": self = .click(try point(), right: true, count: 1)
         case "drag": self = .drag(try point(), try point("x2", "y2"))
         case "scroll": self = .scroll(try point(), dx: int("dx"), dy: int("dy"))
-        case "type": self = .type(try string("text"))
+        case "type":
+            // Return and Tab are pressed as keys. Other control characters could act as keys unseen.
+            let text = try string("text").replacingOccurrences(of: "\r\n", with: "\n")
+            guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control && $0 != "\n" && $0 != "\t" }) else {
+                throw BrainError("“text” has a control character. Use a key action instead")
+            }
+            self = .type(text)
         case "key": self = .key(try string("keys"))
         case "open_app": self = .openApp(try string("name"))
         case "wait": self = .wait(max(100, min(5000, Int(try number("ms")))))
@@ -105,7 +111,7 @@ enum Action {
     func typingIntoText() -> Bool
     /// Whether Return would send a message in the current app.
     func returnSends() -> Bool
-    /// Whether the current app runs commands or scripts, such as Terminal.
+    /// Whether the current app runs commands or scripts, such as Terminal, or cannot be told.
     func runsCommands() -> Bool
 }
 
@@ -230,8 +236,10 @@ func drawnText(at point: CGPoint, in shot: Shot) -> String? {
     }
 
     func runsCommands() -> Bool {
-        let apps = ["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "scripteditor", "automator"]
-        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() ?? ""
+        let apps = ["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "scripteditor", "automator",
+                    // Code editors have a terminal built in.
+                    "vscode", "vscodium", "todesktop", "windsurf", "dev.zed", "jetbrains", "android.studio", "dt.xcode"]
+        guard let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() else { return true }
         return apps.contains { id.contains($0) }
     }
 

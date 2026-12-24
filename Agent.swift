@@ -38,15 +38,23 @@ func isCommitLabel(_ label: String?) -> Bool {
     return label.range(of: "(^|[^\\p{L}])(\(words))([^\\p{L}]|$)", options: [.regularExpression, .caseInsensitive]) != nil
 }
 
+/// Whether these keys can run something in a terminal or script window. Reads them the way they are
+/// pressed, so no spelling gets past it. Keys that cannot be read are never pressed.
 func isRunKey(_ keys: String) -> Bool {
-    let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-    func holds(_ names: [String]) -> Bool { parts.contains { names.contains($0) } }
-    // Control with J, M or O is Return in a terminal. Command-R runs a script.
-    return holds(["return", "enter"]) || (holds(["ctrl", "control"]) && ["j", "m", "o"].contains(parts.last)) || (holds(["cmd", "command"]) && parts.last == "r")
+    guard let (code, flags) = try? parseKeys(keys) else { return false }
+    func among(_ names: String...) -> Bool { names.contains { (try? parseKeys($0))?.0 == code } }
+    // Control with J, M or O is Return in a terminal. Command-R runs a script. Pasted lines can run too.
+    return among("return") || (flags.contains(.maskControl) && among("j", "m", "o", "v", "y")) || (flags.contains(.maskCommand) && among("r", "v"))
+}
+
+/// Words on a control that runs or pastes something. Used only in terminal and script windows.
+func isRunLabel(_ label: String?) -> Bool {
+    guard let label else { return true }
+    return label.range(of: "(^|[^\\p{L}])(run|play|execute|paste|start|debug|build)([^\\p{L}]|$)", options: [.regularExpression, .caseInsensitive]) != nil
 }
 
 func isCommitKey(_ keys: String, typingIntoText: Bool, returnSends: Bool) -> Bool {
-    let parts = Set(keys.lowercased().split(separator: "+").map(String.init))
+    let parts = Set(keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) })
     let command = !parts.isDisjoint(with: ["cmd", "command", "ctrl", "control"])
     let isReturn = !parts.isDisjoint(with: ["return", "enter"])
     let isDelete = !parts.isDisjoint(with: ["delete", "backspace", "forwarddelete"])
@@ -123,6 +131,8 @@ struct RunView: Equatable {
         asksBeforeCommit = false
         if case .approval = view.phase { reply("yes") }
     }
+
+    func askAgain() { asksBeforeCommit = true }
 
     func pause() { if view.phase == .working { view.phase = .paused } }
 
@@ -268,26 +278,40 @@ struct RunView: Equatable {
     /// the control's own name and on known shortcuts do not depend on it doing so.
     private func commitReason(_ action: Action, _ json: [String: Any], _ shot: Shot) async -> String? {
         let name = await label(action, shot)
-        if let commit = json["commit"] as? String, !commit.isEmpty {
-            // The model wrote this text, so show what is really under the pointer next to it.
-            return name.map { "\(commit)\nButton: \($0)" } ?? commit
+        let commit = json["commit"] as? String ?? ""
+        if computer.runsCommands(), let command = runs(action, name) {
+            return PhoneApprovals.visible(commit.isEmpty ? command : "\(command)\nThe model says: \(commit)")
         }
-        if computer.runsCommands(), let command = runs(action) { return command }
+        if !commit.isEmpty {
+            // The model wrote this text, so show what will really happen next to it.
+            let real: String?
+            switch action {
+            case .type(let text): real = "Types: \(text)"
+            case .key(let keys): real = "Presses: \(keys)"
+            default: real = name.map { "Button: \($0)" }
+            }
+            return PhoneApprovals.visible(real.map { "\(commit)\n\($0)" } ?? commit)
+        }
+        return risk(action, name).map(PhoneApprovals.visible)
+    }
+
+    private func risk(_ action: Action, _ name: String?) -> String? {
         switch action {
         case .click:
             return isCommitLabel(name) ? "Click “\(name ?? "")”" : nil
         case .key(let keys):
             return isCommitKey(keys, typingIntoText: computer.typingIntoText(), returnSends: computer.returnSends()) ? "Press \(keys)" : nil
         case .type(let text):
-            return text.contains("\n") && computer.returnSends() ? "Send “\(text.prefix(200))”" : nil
+            return text.contains("\n") && computer.returnSends() ? "Send “\(text)”" : nil
         default: return nil
         }
     }
 
     /// In a terminal, Return can do anything at all, so it is asked about whatever the model says.
-    private func runs(_ action: Action) -> String? {
+    private func runs(_ action: Action, _ name: String?) -> String? {
         switch action {
-        case .key(let keys) where isRunKey(keys): return "Press \(keys), which runs what is in the terminal or script window"
+        case .key(let keys) where isRunKey(keys): return "Press \(keys), which can run what is in the terminal, script or code window, or on the clipboard"
+        case .click where isRunLabel(name): return "Click “\(name ?? "something without a name")” in a terminal, script or code window"
         case .type(let text) where text.contains(where: \.isNewline): return "Run “\(text)”"
         default: return nil
         }
@@ -365,6 +389,14 @@ struct RunView: Equatable {
     func decide(_ choice: Answer) {
         answer?.resume(returning: choice)
         answer = nil
+    }
+
+    /// An answer from the AI agent rather than the owner. The owner has not seen it, so it must not
+    /// widen what they allowed: from here on the run asks again.
+    func replyFromAgent(_ text: String) {
+        view.asks = true
+        agent?.askAgain()
+        agent?.reply("(passed on by the AI agent that gave this task) \(text)")
     }
 
     /// Stops asking for the rest of this run, including the tasks still to come.

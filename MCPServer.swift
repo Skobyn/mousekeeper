@@ -84,7 +84,7 @@ import Network
             """, ["run_id": idField, "wait_seconds": waitField], required: ["run_id"], destructive: false, readOnly: true),
         tool("answer_question", """
             Answer the question a task is waiting on. Answer only from what the owner told you; otherwise ask them. \
-            This cannot approve a needs_approval step.
+            This cannot approve a needs_approval step, and after it a plan the owner had allowed asks them again before big steps.
             """, ["run_id": idField, "answer": ["type": "string"], "wait_seconds": waitField], required: ["run_id", "answer"], destructive: true),
         tool("stop_task", "Stop a task you started. Steps already taken are not undone.", ["run_id": idField], required: ["run_id"], destructive: false),
     ]
@@ -152,7 +152,9 @@ import Network
         guard !text.unicodeScalars.contains(where: PhoneApprovals.isHidden) else {
             throw BrainError("The text contains invisible or control characters, which the owner could not see. Send plain text. Emoji joined from several parts are not accepted either.")
         }
-        return text
+        // Long gaps could push the rest out of sight.
+        return text.replacingOccurrences(of: "(\\s*\\n){3,}", with: "\n\n", options: .regularExpression)
+            .replacingOccurrences(of: "[^\\S\\n]{20,}", with: " ", options: .regularExpression)
     }
 
     private func call(_ name: String, _ arguments: [String: Any], _ visit: Visit?) async throws -> [String: Any] {
@@ -165,13 +167,13 @@ import Network
         if name == "run_task" || name == "run_plan" {
             let id = UUID().uuidString.lowercased(), isPlan = name == "run_plan"
             var first = RunView()
-            let tasks: [String]
+            var tasks: [String]
             if isPlan {
                 tasks = (arguments["tasks"] as? [Any] ?? []).map { ($0 as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
                 guard (1...Self.mostTasks).contains(tasks.count), !tasks.contains("") else {
                     throw BrainError("“tasks” must be a list of 1 to \(Self.mostTasks) texts.")
                 }
-                for task in tasks { _ = try seen(task) }
+                tasks = try tasks.map(seen)
                 first.phase = .plan(tasks)
             } else {
                 tasks = [try text("task")]

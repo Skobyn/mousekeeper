@@ -237,17 +237,23 @@ struct TelegramBot {
     /// Characters that cannot be seen, or that change how the rest reads. They could hide part of a
     /// request from the owner while the model still reads it.
     nonisolated static func isHidden(_ c: UnicodeScalar) -> Bool {
-        if c == "\n" || c == "\t" { return false }
+        if c == "\n" || c == "\t" || c.value == 0xFE0F { return false }  // The last is part of many emoji.
+        if c.properties.isDefaultIgnorableCodePoint || c.properties.isVariationSelector || c.value == 0x2800 { return true }
         switch c.properties.generalCategory {
         case .control, .format, .privateUse, .unassigned, .surrogate, .lineSeparator, .paragraphSeparator: return true
         default: return false
         }
     }
 
-    /// Telegram allows 4096 per message. Hidden characters are dropped.
+    /// Hidden characters are written out, so what the owner reads is all that is there.
+    nonisolated static func visible(_ text: String) -> String {
+        text.unicodeScalars.map { isHidden($0) ? "⟨U+" + String(format: "%04X", $0.value) + "⟩" : String($0) }.joined()
+    }
+
+    /// Telegram allows 4096 per message.
     static func pieces(_ text: String, limit: Int = 3500) -> [String] {
         var pieces: [String] = [], piece = "", size = 0
-        for character in String(String.UnicodeScalarView(text.unicodeScalars.filter { !isHidden($0) })) {
+        for character in visible(text) {
             let length = character.utf16.count
             if size + length > limit { pieces.append(piece); (piece, size) = ("", 0) }
             piece.append(character)

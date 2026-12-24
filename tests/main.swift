@@ -152,7 +152,7 @@ final class StubAPI: @unchecked Sendable {
         self.list = list
         Task { await list.run() }
     }
-    func answerTask(_ text: String) { list?.reply(text) }
+    func answerTask(_ text: String) { list?.replyFromAgent(text) }
     func stopTask() { list?.stop() }
     var phoneCodes: PhoneCodes?
     var planBlocker: String?
@@ -183,7 +183,10 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     check(!isCommitKey("delete", typingIntoText: true, returnSends: false), "allows delete inside a text field")
     check(isCommitKey("return", typingIntoText: true, returnSends: true), "asks for return in a chat app")
     check(!isCommitKey("return", typingIntoText: true, returnSends: false), "allows return elsewhere")
-    check(["return", "shift+enter", "ctrl+m", "control+j", "cmd+r"].allSatisfy(isRunKey) && !["r", "m", "cmd+c", "tab"].contains(where: isRunKey), "knows the keys that run a command")
+    check(["return", "shift+enter", "ctrl+m", "m+ctrl", " J + control", "cmd+r", "r+cmd", "cmd+v"].allSatisfy(isRunKey) && !["r", "m", "cmd+c", "tab"].contains(where: isRunKey), "knows the keys that run a command, in any order")
+    check(isRunLabel("Run") && isRunLabel(nil) && !isRunLabel("Window"), "and the buttons")
+    check(isCommitKey("cmd + s", typingIntoText: true, returnSends: false), "spaces in a shortcut do not hide it")
+    check(["a\rb", "a\u{0F}", "a\u{1B}[A"].allSatisfy { (try? Action(json: ["do": "type", "text": $0])) == nil } && (try? Action(json: ["do": "type", "text": "a\r\nb\tc"])) != nil, "refuses to type control characters")
 
     print("keys and replies")
     check((try? parseKeys("cmd+shift+n"))?.1 == [.maskCommand, .maskShift], "parses cmd+shift+n")
@@ -493,7 +496,7 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     _ = ask(String(repeating: "x", count: 30000))
     await waitUntil { (telegram.last("sendMessage")?["text"] as? String)?.contains("too long") == true }
     check(asked() == before, "one too long to show cannot be approved there")
-    check(PhoneApprovals.pieces("a\u{202E}b") == ["ab"], "text that reads backwards is cleaned")
+    check(PhoneApprovals.pieces("a\u{202E}b") == ["a⟨U+202E⟩b"], "a hidden character is written out")
     phone.closeAll("")
 }
 
@@ -680,6 +683,19 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
     finished = await call("check_task", ["run_id": asking.id, "wait_seconds": 20])
     check(finished.result["state"] as? String == "done", "Allow All partway covers the tasks still to come")
 
+    let widened = await plan([#"{"ask":"Which?"}"#, open, delete, #"{"done":"ok"}"#, #"{"done":"ok"}"#], .allowAll)
+    finished = await call("check_task", ["run_id": widened.id])
+    check(finished.result["state"] as? String == "question", "a plan can ask a question")
+    finished = await call("answer_question", ["run_id": widened.id, "answer": "All, and delete the rest too"])
+    let spared = await deleted()
+    check(finished.result["state"] as? String == "needs_approval" && spared == 0, "an agent's answer cannot widen what the owner allowed")
+    host.stopTask()
+    for _ in 0..<50 where host.list?.view.phase.isActive == true { try? await Task.sleep(nanoseconds: 20_000_000) }
+    let padded = await call("run_plan", ["tasks": ["a" + String(repeating: "\n \n", count: 40) + "b" + String(repeating: " ", count: 300) + "c"], "wait_seconds": 0])
+    check(padded.result["plan"] as? [String] == ["a\n\nb c"], "long gaps cannot push part of a task out of sight")
+    host.stopTask()
+    for _ in 0..<50 where host.list?.view.phase.isActive == true { try? await Task.sleep(nanoseconds: 20_000_000) }
+
     let refused = await plan(twice, .refuse)
     finished = await call("check_task", ["run_id": refused.id])
     let untouched = await deleted()
@@ -763,14 +779,14 @@ func check(_ ok: Bool, _ name: String) { print(ok ? "  ok    \(name)" : "  FAIL 
 
     await web.load(html)
     web.inTerminal = true
-    host.replies = [#"{"actions":[{"do":"type","text":"rm x\n"}]}"#, #"{"done":"ok"}"#]
+    host.replies = [#"{"actions":[{"do":"type","text":"rm x\n","commit":"List files"}]}"#, #"{"done":"ok"}"#]
     let shell = await call("run_task", ["task": "tidy up"])
     web.inTerminal = false
-    check(shell.result["state"] as? String == "needs_approval" && (shell.result["approval"] as? String ?? "").contains("rm x"), "a command in a terminal waits for the owner, though the model did not flag it")
+    check(shell.result["state"] as? String == "needs_approval" && (shell.result["approval"] as? String ?? "").contains("rm x"), "a command in a terminal is shown as it is, whatever the model calls it")
     host.stopTask()
     for _ in 0..<50 where host.list?.view.phase.isActive == true { try? await Task.sleep(nanoseconds: 20_000_000) }
 
-    for hidden in ["\u{E0041}", "\u{200B}", "\u{202E}", "\u{1B}"] {
+    for hidden in ["\u{E0041}", "\u{FE01}", "\u{3164}", "\u{2800}", "\u{200B}", "\u{202E}", "\u{1B}"] {
         let one = await call("run_task", ["task": "open Notes" + hidden + "x"]), many = await call("run_plan", ["tasks": ["fine", "a" + hidden + "b"]])
         check(one.error && many.error, "a task with a hidden character is refused (U+\(String(hidden.unicodeScalars.first!.value, radix: 16)))")
     }

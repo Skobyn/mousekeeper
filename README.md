@@ -132,7 +132,8 @@ Choose **AI Agents (MCP) > Allow Plans by Phone Code…** and scan the QR code w
 **Before you turn this on:**
 
 - Agents' tasks start in Safe mode even if the bar is set to Hands-Off. No tool can approve a single step or resume a paused run, and a plan can only be approved with a phone code. An agent that can control the mouse by itself could still click the bar's buttons, so do not let it. The same goes for running shell commands on this Mac: an agent that can do that runs as you, and these limits cannot fully hold it.
-- In Terminal and similar apps, Safe mode asks before every Return, whatever the model says. Elsewhere it relies partly on the model to say which steps are big, so it can miss one.
+- In Terminal, script and code editors, Safe mode asks before every Return, paste and Run button it recognizes, whatever the model says. It knows these apps by name, so it can miss an unusual one. Elsewhere it relies partly on the model to say which steps are big, so it can miss one.
+- If the agent answers a question during a plan you allowed, Mousekeeper goes back to asking you before big steps, because you have not seen that answer.
 - After Allow All, the list is an instruction to the model, not a hard limit. Misleading text on the screen could lead it astray with nobody asked, so keep plans specific and stay nearby.
 - The server listens only on this Mac, and needs the token. Treat the token like a password. **Replace Token** locks out every agent set up with it before. Grok Bot's command has no token, so to lock Grok Bot out, remove the connector there or turn off **Let Agents Give Tasks**.
 - Agents' tasks use the model selected in the bar, and its costs.

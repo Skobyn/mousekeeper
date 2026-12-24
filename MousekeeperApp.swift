@@ -197,7 +197,7 @@ final class BarModel: ObservableObject, TaskHost {
         agentTasks = tasks
     }
 
-    func answerTask(_ text: String) { list?.reply(text) }
+    func answerTask(_ text: String) { list?.replyFromAgent(text) }
     func stopTask() { stop() }
 
     /// Set by the app delegate.
@@ -594,7 +594,10 @@ struct BarView: View {
     private func visitorCard(_ task: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Grok Bot has connected and wants to give tasks. The first one:").font(.callout.weight(.medium))
-            Text(task).font(.callout).lineLimit(8).textSelection(.enabled)
+            ScrollView {
+                Text(task).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: planHeight([task]))
             HStack(spacing: 8) {
                 Button("Allow") { model.answerVisitor(true) }.buttonStyle(.borderedProminent).tint(.green)
                 Button("Don’t Allow") { model.answerVisitor(false) }.buttonStyle(.bordered)

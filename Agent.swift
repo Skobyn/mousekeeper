@@ -38,8 +38,26 @@ func isCommitLabel(_ label: String?) -> Bool {
     return label.range(of: "(^|[^\\p{L}])(\(words))([^\\p{L}]|$)", options: [.regularExpression, .caseInsensitive]) != nil
 }
 
+/// Whether these keys can run something in a terminal or script window. Reads them the way they are
+/// pressed, so no spelling gets past it. Keys that cannot be read are never pressed.
+func isRunKey(_ keys: String) -> Bool {
+    guard let (code, flags) = try? parseKeys(keys) else { return false }
+    func among(_ names: String...) -> Bool { names.contains { (try? parseKeys($0))?.0 == code } }
+    if among("return", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12") { return true }
+    // Too many shortcuts run, build or paste something to list them, so the harmless ones are listed.
+    if flags == .maskCommand { return !among("a", "c", "f", "n", "t", "z", "tab", "space") }
+    if flags == .maskControl { return !among("a", "c", "e", "l", "u") }
+    return !flags.isDisjoint(with: [.maskCommand, .maskControl])
+}
+
+/// Words on a control that runs or pastes something. Used only in terminal and script windows.
+func isRunLabel(_ label: String?) -> Bool {
+    guard let label else { return true }
+    return label.range(of: "(^|[^\\p{L}])(run|play|execute|paste|start|debug|build)([^\\p{L}]|$)", options: [.regularExpression, .caseInsensitive]) != nil
+}
+
 func isCommitKey(_ keys: String, typingIntoText: Bool, returnSends: Bool) -> Bool {
-    let parts = Set(keys.lowercased().split(separator: "+").map(String.init))
+    let parts = Set(keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) })
     let command = !parts.isDisjoint(with: ["cmd", "command", "ctrl", "control"])
     let isReturn = !parts.isDisjoint(with: ["return", "enter"])
     let isDelete = !parts.isDisjoint(with: ["delete", "backspace", "forwarddelete"])
@@ -51,7 +69,7 @@ func isCommitKey(_ keys: String, typingIntoText: Bool, returnSends: Bool) -> Boo
 
 struct RunView: Equatable {
     enum Phase: Equatable {
-        case working, paused, approval(String), question(String), done(String), failed(String), stopped
+        case working, paused, plan([String]), approval(String), question(String), done(String), failed(String), stopped
         var isActive: Bool {
             switch self {
             case .done, .failed, .stopped: return false
@@ -66,6 +84,12 @@ struct RunView: Equatable {
     var modelSeconds = 0.0
     var totalSeconds = 0.0
     var costUSD: Double?
+    /// Which task of the run this is, and what the finished ones reported.
+    var task = 1
+    var tasks = 1
+    var results: [String] = []
+    /// False once the owner has allowed everything in this run, or in Hands-Off.
+    var asks = true
 }
 
 /// The whole loop: look, ask the model, act, look again.
@@ -76,7 +100,7 @@ struct RunView: Equatable {
 
     private let brain: Brain
     private let computer: Computer
-    private let asksBeforeCommit: Bool
+    private var asksBeforeCommit: Bool
     private let maxSteps: Int
     private var answer: CheckedContinuation<String?, Never>?
     private var resumed: CheckedContinuation<Void, Never>?
@@ -104,6 +128,14 @@ struct RunView: Equatable {
         answer?.resume(returning: text)
         answer = nil
     }
+
+    /// Allows the step being asked about and every later one in this task.
+    func allowAll() {
+        asksBeforeCommit = false
+        if case .approval = view.phase { reply("yes") }
+    }
+
+    func askAgain() { asksBeforeCommit = true }
 
     func pause() { if view.phase == .working { view.phase = .paused } }
 
@@ -241,25 +273,54 @@ struct RunView: Equatable {
     }
 
     private func label(_ action: Action, _ shot: Shot) async -> String? {
-        guard case .click(let p, false, _) = action else { return nil }
-        return await computer.label(at: p, in: shot)
+        switch action {
+        case .click(let p, false, _), .drag(_, let p): return await computer.label(at: p, in: shot)  // For a drag, where it is dropped.
+        default: return nil
+        }
     }
 
     /// Why this action needs the owner's yes, or nil. The model flags commits itself; the checks on
     /// the control's own name and on known shortcuts do not depend on it doing so.
     private func commitReason(_ action: Action, _ json: [String: Any], _ shot: Shot) async -> String? {
         let name = await label(action, shot)
-        if let commit = json["commit"] as? String, !commit.isEmpty {
-            // The model wrote this text, so show what is really under the pointer next to it.
-            return name.map { "\(commit)\nButton: \($0)" } ?? commit
+        let commit = json["commit"] as? String ?? ""
+        if computer.runsCommands(), let command = runs(action, name) {
+            return PhoneApprovals.visible(commit.isEmpty ? command : "\(command)\nThe model says: \(commit)")
         }
+        if !commit.isEmpty {
+            // The model wrote this text, so show what will really happen next to it.
+            let real: String?
+            switch action {
+            case .type(let text): real = "Types: \(text)"
+            case .key(let keys): real = "Presses: \(keys)"
+            default: real = name.map { "Button: \($0)" }
+            }
+            return PhoneApprovals.visible(real.map { "\(commit)\n\($0)" } ?? commit)
+        }
+        return risk(action, name).map(PhoneApprovals.visible)
+    }
+
+    private func risk(_ action: Action, _ name: String?) -> String? {
         switch action {
         case .click:
             return isCommitLabel(name) ? "Click “\(name ?? "")”" : nil
+        case .drag:
+            return isCommitLabel(name) ? "Drag something onto “\(name ?? "")”" : nil
         case .key(let keys):
             return isCommitKey(keys, typingIntoText: computer.typingIntoText(), returnSends: computer.returnSends()) ? "Press \(keys)" : nil
         case .type(let text):
-            return text.contains("\n") && computer.returnSends() ? "Send “\(text.prefix(200))”" : nil
+            return text.contains("\n") && computer.returnSends() ? "Send “\(text)”" : nil
+        default: return nil
+        }
+    }
+
+    /// In a terminal, Return can do anything at all, so it is asked about whatever the model says.
+    private func runs(_ action: Action, _ name: String?) -> String? {
+        switch action {
+        case .key(let keys) where isRunKey(keys): return "Press \(keys), which can run what is in the terminal, script or code window, or on the clipboard"
+        case .click where isRunLabel(name): return "Click “\(name ?? "something without a name")” in a terminal, script or code window"
+        case .type(let text) where text.contains(where: \.isNewline): return "Run “\(text)”"
+        case .drag: return "Drag something in a terminal, script or code window"
         default: return nil
         }
     }
@@ -296,5 +357,105 @@ struct RunView: Equatable {
                 return "\(key)=\(action[key] ?? "")"
             }.joined(separator: ",")
         }.joined(separator: ";")
+    }
+}
+
+/// One or more tasks done in order, each by a fresh agent. The list is fixed from the start, so
+/// what the owner allows is exactly what they were shown.
+@MainActor final class TaskList {
+    enum Answer { case allowAll, askAsNeeded, refuse }
+
+    private(set) var view = RunView() { didSet { onChange(view) } }
+    var onChange: (RunView) -> Void = { _ in }
+
+    private let tasks: [String]
+    private let showsPlan: Bool
+    private let makeAgent: (_ asksBeforeCommit: Bool) async throws -> Agent
+    private var agent: Agent?
+    private var answer: CheckedContinuation<Answer, Never>?
+    private var cancelled = false
+
+    /// With `showsPlan`, nothing happens until the owner has answered for the whole list.
+    init(_ tasks: [String], asks: Bool, showsPlan: Bool, makeAgent: @escaping (_ asksBeforeCommit: Bool) async throws -> Agent) {
+        self.tasks = tasks
+        self.showsPlan = showsPlan
+        self.makeAgent = makeAgent
+        view.tasks = tasks.count
+        view.asks = asks
+        if showsPlan { view.phase = .plan(tasks) }
+    }
+
+    func stop() {
+        cancelled = true
+        agent?.stop()
+        decide(.refuse)
+    }
+    func reply(_ text: String?) { agent?.reply(text) }
+    func pause() { agent?.pause() }
+    func resume() { agent?.resume() }
+
+    func decide(_ choice: Answer) {
+        answer?.resume(returning: choice)
+        answer = nil
+    }
+
+    /// An answer from the AI agent rather than the owner. The owner has not seen it, so it must not
+    /// widen what they allowed: from here on the run asks again.
+    func replyFromAgent(_ text: String) {
+        view.asks = true
+        agent?.askAgain()
+        agent?.reply("(passed on by the AI agent that gave this task) \(text)")
+    }
+
+    /// Stops asking for the rest of this run, including the tasks still to come.
+    func allowAll() {
+        view.asks = false
+        agent?.allowAll()
+    }
+
+    func run() async {
+        if showsPlan {
+            let choice = cancelled ? .refuse : await withCheckedContinuation { answer = $0 }
+            if cancelled { return view.phase = .stopped }
+            if choice == .refuse { return view.phase = .failed("The owner did not allow this plan. Nothing was done.") }
+            if choice == .allowAll { view.asks = false }
+            view.phase = .working
+        }
+        for (i, task) in tasks.enumerated() {
+            let agent: Agent
+            do { agent = try await makeAgent(view.asks) } catch { return view.phase = .failed(place(i) + error.localizedDescription) }
+            if cancelled {
+                agent.stop()
+                return view.phase = .stopped
+            }
+            if !view.asks { agent.allowAll() }  // It may have been allowed while the agent was starting.
+            self.agent = agent
+            let earlier = view
+            agent.onChange = { [weak self] in self?.show($0, i, after: earlier) }
+            await agent.run(task)
+            guard case .done = agent.view.phase else { return }
+        }
+    }
+
+    private func place(_ i: Int) -> String { tasks.count > 1 ? "Task \(i + 1) of \(tasks.count): " : "" }
+
+    private func show(_ now: RunView, _ i: Int, after earlier: RunView) {
+        var sum = now
+        sum.steps += earlier.steps
+        sum.actions += earlier.actions
+        sum.modelSeconds += earlier.modelSeconds
+        sum.totalSeconds += earlier.totalSeconds
+        if let before = earlier.costUSD { sum.costUSD = before + (now.costUSD ?? 0) }
+        (sum.task, sum.tasks, sum.results, sum.asks) = (i + 1, tasks.count, earlier.results, view.asks)
+        switch now.phase {
+        case .done(let text):
+            sum.results.append(text)
+            if i + 1 < tasks.count { sum.phase = .working } else if tasks.count > 1 {
+                sum.phase = .done(sum.results.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n"))
+            }
+        case .failed(let why): sum.phase = .failed(place(i) + why)
+        default: break
+        }
+        view = sum
     }
 }

@@ -12,6 +12,7 @@
   <a href="#get-it-running">Get it running</a> &nbsp;|&nbsp;
   <a href="#pick-a-model">Pick a model</a> &nbsp;|&nbsp;
   <a href="#use-it">Use it</a> &nbsp;|&nbsp;
+  <a href="#let-an-ai-agent-use-it">Let an agent use it</a> &nbsp;|&nbsp;
   <a href="#before-you-use-it-for-real-work">Read this first</a>
 </p>
 
@@ -67,6 +68,76 @@ The tasks were run on a mock mail app. The Sonnet figures come from an earlier b
 | See what you have spent | Click the amount in the bar. It is an estimate at list prices |
 | Quit | Right-click the menu-bar icon |
 
+## Let an AI agent use it
+
+Mousekeeper can take tasks from other AI agents, such as Grok Bot or Claude Code. This is off until you turn it on.
+
+1. Right-click the menu-bar icon and choose **AI Agents (MCP) > Let Agents Give Tasks**.
+2. Add Mousekeeper to the agent as a custom MCP server:
+   - **Grok Bot:** add a custom connector of type **STDIO** that runs on **This computer**. Paste **Copy Grok Bot Command** as its command and add one argument, `--mcp`. It needs no token: Mousekeeper checks that the command was started by Grok Bot. That keeps other agents from using it by accident, but a program on this Mac built to get around it could. So Mousekeeper asks you once per connection, before its first single task; a plan always needs your OK anyway. Grok Bot may reconnect after sitting idle, and then you are asked again.
+   - **Others:** **Copy Setup as JSON** gives a ready `mcpServers` entry, with the server URL and token.
+
+| Tool | What it does |
+|---|---|
+| `run_task` | Starts one task |
+| `run_plan` | Starts a list of tasks that you can allow all at once |
+| `approve_plan` | Allows a waiting plan with a code from your phone, if you turned that on |
+| `check_task` | Waits for progress or the result |
+| `answer_question` | Answers a question the task asked |
+| `stop_task` | Stops it |
+
+<details>
+<summary><b>Approve many steps at once</b></summary>
+
+A plan shows you the whole list before anything happens:
+
+- **Allow All** does everything on the list without asking again. The list cannot be changed afterwards, and the next run asks again.
+- **Start, but Ask Me** asks before each send, save or delete, as usual.
+- **Don't Run** refuses it.
+
+When any single step asks for your OK, **Allow All in This Task** (or **Plan**) stops the asking for the rest of that run. It works for your own tasks too.
+
+</details>
+
+<details>
+<summary><b>Approve from your phone, with Telegram</b></summary>
+
+Right-click the menu-bar icon and choose **Approve From My Phone…**. You make a private Telegram bot with @BotFather, paste its token, and scan a code. From then on, whatever needs your OK also arrives on your phone with buttons, for agents' tasks and your own:
+
+- **Plans:** Allow All, Start but Ask Me, or Don't Run.
+- **Single steps:** Allow or Don't Allow.
+- **Grok Bot connecting:** Allow or Don't Allow.
+
+The questions come straight from Mousekeeper, so an agent cannot change what you see. Only your Telegram account can answer, each question works once, and it expires after 30 minutes. You can always answer at the Mac instead.
+
+- The text of each question passes through Telegram, and bot chats are not end-to-end encrypted.
+- Do not sign in to Telegram on this Mac, in the app or a browser. An agent could then tap Allow itself.
+- The Mac must be unlocked. While a question is open, Mousekeeper keeps the screen on, so it stays unlocked for up to 30 minutes if nobody answers.
+- Questions a task asks, and Continue after you moved the mouse, still need the Mac or the agent.
+
+</details>
+
+<details>
+<summary><b>Approve with a code from your phone instead</b></summary>
+
+Choose **AI Agents (MCP) > Allow Plans by Phone Code…** and scan the QR code with an authenticator app. After that, the agent can show you a plan, you reply with the current six-digit code, and the whole plan runs without asking again.
+
+- Use an authenticator that is **only on your phone**. Apple Passwords and others that sync would also put the codes on this Mac, where an agent might reach them.
+- Send a code only after reading the list. The code does not say which plan it is for, so you are trusting the agent to show you the real one.
+- Codes allow whole plans only, never a single step, and each works once. Five wrong tries lock them until you choose **Unlock Phone Codes** in the same menu.
+- The Mac must be awake and unlocked, or the plan cannot run. For up to a minute after Mousekeeper starts, codes are refused; send the next one.
+
+</details>
+
+**Before you turn this on:**
+
+- Agents' tasks start in Safe mode even if the bar is set to Hands-Off. No tool can approve a single step or resume a paused run, and a plan can only be approved with a phone code. An agent that can control the mouse by itself could still click the bar's buttons, so do not let it. The same goes for running shell commands on this Mac: an agent that can do that runs as you, and these limits cannot fully hold it.
+- In Terminal and similar apps, Safe mode asks before every Return, whatever the model says. Elsewhere it relies partly on the model to say which steps are big, so it can miss one.
+- After Allow All, the list is an instruction to the model, not a hard limit. Misleading text on the screen could lead it astray with nobody asked, so keep plans specific and stay nearby.
+- The server listens only on this Mac, and needs the token. Treat the token like a password. **Replace Token** locks out every agent set up with it before. Grok Bot's command has no token, so to lock Grok Bot out, remove the connector there or turn off **Let Agents Give Tasks**.
+- Agents' tasks use the model selected in the bar, and its costs.
+- It is new. Phone approvals have been tested only against a stand-in for Telegram so far.
+
 ## Before you use it for real work
 
 - **Stay in Safe mode.** It can still miss a step it should ask about, so watch it work. **Hands-Off never asks**, not even before sending or deleting.
@@ -92,10 +163,14 @@ The tasks were run on a mock mail app. The Sonnet figures come from an earlier b
 
 | File | What it does |
 |---|---|
-| `Agent.swift` | The loop: look, ask the model, act, check. Approvals and stuck detection |
+| `Agent.swift` | The loop: look, ask the model, act, check. Approvals, plans and stuck detection |
 | `Brain.swift` | The list of models, and Sonnet through Anthropic's API |
 | `OllamaBrain.swift` | The two local models |
 | `Computer.swift` | Screenshots, mouse and keyboard |
+| `MCPServer.swift` | The MCP server for AI agents |
+| `GrokBotLink.swift` | The command that connects Grok Bot to the running app |
+| `PhoneApprovals.swift` | Asking for approval on your phone, through Telegram |
+| `PhoneCodes.swift` | Codes for approving plans from your phone |
 | `Spend.swift` | Spend record |
 | `MousekeeperApp.swift`, `VoiceController.swift` | The bar, menu and voice |
 
@@ -104,8 +179,8 @@ The tasks were run on a mock mail app. The Sonnet figures come from an earlier b
 <details>
 <summary><b>Removing it</b></summary>
 
-Choose **Forget API Key** in the model menu and quit the app. Then delete `~/Applications/Mousekeeper.app`, `~/Library/Application Support/Mousekeeper` and `~/Library/Logs/Mousekeeper.log`, remove Mousekeeper from the two permission lists, and delete "Mousekeeper Local Signing" in Keychain Access.
+Choose **Forget API Key** in the model menu. If you set up phone approvals or phone codes, turn them off in the menu-bar icon's menu. Quit the app. Then delete `~/Applications/Mousekeeper.app`, `~/Library/Application Support/Mousekeeper` and `~/Library/Logs/Mousekeeper.log`, remove Mousekeeper from the two permission lists, and delete "Mousekeeper Local Signing" in Keychain Access.
 
 </details>
 
-<sub>Free to use, change and share under the <a href="LICENSE">MIT License</a>. An independent project, not made or endorsed by Anthropic or Ollama.</sub>
+<sub>Free to use, change and share under the <a href="LICENSE">MIT License</a>. An independent project, not made or endorsed by Anthropic, Ollama, xAI or Telegram.</sub>

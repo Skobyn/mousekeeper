@@ -105,6 +105,8 @@ enum Action {
     func typingIntoText() -> Bool
     /// Whether Return would send a message in the current app.
     func returnSends() -> Bool
+    /// Whether the current app runs commands or scripts, such as Terminal.
+    func runsCommands() -> Bool
 }
 
 /// Text drawn at a point, read on this Mac.
@@ -225,6 +227,12 @@ func drawnText(at point: CGPoint, in shot: Shot) -> String? {
         let chat = ["teams", "slack", "messages", "mobilesms", "whatsapp", "discord", "telegram", "zoom", "signal"]
         let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() ?? ""
         return chat.contains { id.contains($0) }
+    }
+
+    func runsCommands() -> Bool {
+        let apps = ["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "scripteditor", "automator"]
+        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() ?? ""
+        return apps.contains { id.contains($0) }
     }
 
     // MARK: Acting

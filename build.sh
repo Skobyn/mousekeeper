@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 flags=(-swift-version 5 -O -target arm64-apple-macos14.0)
-core=(Brain.swift Computer.swift Agent.swift Spend.swift OllamaBrain.swift)
+core=(Brain.swift Computer.swift Agent.swift Spend.swift OllamaBrain.swift PhoneCodes.swift MCPServer.swift GrokBotLink.swift PhoneApprovals.swift)
 
 if [[ "${1:-}" == "--test" ]]; then
   shift
